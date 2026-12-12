@@ -3,8 +3,19 @@ import { notFound } from "next/navigation";
 import SetterPanel, { type Question } from "@/components/SetterPanel";
 import StartAttempt from "@/components/StartAttempt";
 import AttemptList, { type AttemptRow } from "@/components/AttemptList";
+import Leaderboard from "@/components/Leaderboard";
+import MyAnswers, { type AnswerRow } from "@/components/MyAnswers";
+import type { LeaderRow } from "@/lib/scoring";
+import type { ChoiceOrder } from "@/lib/shuffle";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { kstText, phaseOf } from "@/lib/format";
+
+type MyAttempt = {
+  id: string;
+  submitted_at: string | null;
+  score: number | null;
+  choice_order: ChoiceOrder;
+};
 
 type Row = {
   id: string;
@@ -61,15 +72,50 @@ export default async function ContestPage({ params }: { params: Promise<{ id: st
   }
 
   // 내 응시가 있는지 본다. RLS 때문에 남의 응시는 애초에 보이지 않는다.
-  let myAttempt: { id: string; submitted_at: string | null } | null = null;
+  let myAttempt: MyAttempt | null = null;
   if (user) {
     const { data: a } = await supabase
       .from("qz_attempts")
-      .select("id, submitted_at")
+      .select("id, submitted_at, score, choice_order")
       .eq("contest_id", id)
       .eq("player_id", user.id)
       .maybeSingle();
-    myAttempt = a ?? null;
+    myAttempt = (a as MyAttempt | null) ?? null;
+  }
+
+  // 순위표. 뷰가 제한 시간 안에 낸 응시만 돌려준다. 로그인하지 않아도 보인다.
+  const { data: board } = await supabase
+    .from("qz_leaderboard")
+    .select("display_name, score, elapsed")
+    .eq("contest_id", id);
+  const leaderRows: LeaderRow[] = (board ?? []).map((r) => ({
+    displayName: r.display_name,
+    score: r.score,
+    elapsed: r.elapsed,
+  }));
+
+  // 내 답안. 제출한 뒤에만 보여 준다.
+  let answerRows: AnswerRow[] = [];
+  if (myAttempt?.submitted_at) {
+    const [{ data: qs }, { data: mine }, { data: keys }] = await Promise.all([
+      supabase.from("qz_questions_public").select("id, body, choices").eq("contest_id", id),
+      supabase.from("qz_responses").select("question_id, choice").eq("attempt_id", myAttempt.id),
+      // 정답 공개 시각 전에는 이 뷰가 한 행도 돌려주지 않는다.
+      supabase.from("qz_answers_public").select("id, correct_choice").eq("contest_id", id),
+    ]);
+
+    const correct = new Map((keys ?? []).map((k) => [k.id, k.correct_choice]));
+    const picked = new Map((mine ?? []).map((r) => [r.question_id, r.choice]));
+    answerRows = (qs ?? []).map((q) => {
+      const my = picked.get(q.id);
+      const answer = correct.get(q.id);
+      return {
+        questionId: q.id,
+        body: q.body,
+        myChoiceText: my ? (q.choices[my - 1] ?? "") : "고르지 않음",
+        correctChoiceText: answer ? (q.choices[answer - 1] ?? "") : null,
+      };
+    });
   }
 
   // 응시 시작 단추는 응시자에게, 진행 중일 때만, 아직 응시하지 않았을 때만 보인다.
@@ -103,14 +149,16 @@ export default async function ContestPage({ params }: { params: Promise<{ id: st
 
       {canStart ? <StartAttempt contestId={contest.id} /> : null}
 
-      {myAttempt ? (
+      {myAttempt && !myAttempt.submitted_at ? (
         <p>
           {/* 이어 푸는 단추에는 start-attempt 를 붙이지 않는다(공고 2.6.6항). */}
-          <Link href={`/contests/${contest.id}/attempt`}>
-            {myAttempt.submitted_at ? "내 응시 보기" : "이어 풀기"}
-          </Link>
+          <Link href={`/contests/${contest.id}/attempt`}>이어 풀기</Link>
         </p>
       ) : null}
+
+      {myAttempt?.submitted_at ? <MyAnswers score={myAttempt.score} rows={answerRows} /> : null}
+
+      <Leaderboard rows={leaderRows} />
 
       <p>
         <Link href="/">대회 목록으로</Link>

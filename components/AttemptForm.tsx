@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 export type ShownQuestion = { id: string; body: string; choices: string[] };
 
@@ -32,6 +33,8 @@ export default function AttemptForm({
   const [leaveCount, setLeaveCount] = useState(initialLeaveCount);
   const [note, setNote] = useState("");
   const [left, setLeft] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const router = useRouter();
   const done = submittedAt !== null;
 
   // 화면을 벗어난 횟수. 숫자를 보내지 않고 「한 번 벗어났다」만 알린다.
@@ -87,6 +90,23 @@ export default function AttemptForm({
     return () => clearInterval(timer);
   }, [startedAt, limitSeconds, done]);
 
+  async function submit() {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/attempts/${attemptId}/submit`, { method: "POST" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setNote(`막힘: ${d.error ?? r.status}`);
+        return;
+      }
+      // 지각인지는 서버가 정한다. 화면의 남은 시간으로 판단하지 않는다.
+      setNote(d.late ? "지각: 제한 시간이 지난 뒤 낸 답안입니다. 0점으로 기록했습니다." : "제출");
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function pick(questionId: string, position: number) {
     setPicks((p) => ({ ...p, [questionId]: position }));
     const r = await fetch(`/api/attempts/${attemptId}/answer`, {
@@ -118,7 +138,7 @@ export default function AttemptForm({
         응시 화면을 {leaveCount}번 벗어났습니다. 이 횟수는 출제자에게 보입니다.
       </p>
 
-      {note ? <p>{note}</p> : null}
+      <p data-testid="result">{note}</p>
 
       <ol>
         {questions.map((q) => (
@@ -146,6 +166,12 @@ export default function AttemptForm({
           </li>
         ))}
       </ol>
+
+      {done ? null : (
+        <button data-testid="submit-answers" type="button" disabled={busy} onClick={submit}>
+          답안 제출
+        </button>
+      )}
     </>
   );
 }
