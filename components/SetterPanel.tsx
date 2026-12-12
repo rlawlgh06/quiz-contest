@@ -63,6 +63,18 @@ export default function SetterPanel({
     if (ok) router.refresh();
   }
 
+  async function aiDraft() {
+    setResult("");
+    const { ok, data } = await send(`/api/contests/${contestId}/ai-draft`);
+    if (!ok) {
+      // 공고 2.5절 2번: 실패해도 앱은 멈추지 않고, 손으로 넣는 칸을 안내한다.
+      setResult(`실패: ${data.error}. 아래 「문항 넣기」 칸으로 직접 등록하세요.`);
+      return;
+    }
+    setResult(`저장: AI 초안 ${data.count}개를 만들었습니다. 승인 전에는 대회에 쓰이지 않습니다.`);
+    router.refresh();
+  }
+
   async function saveQuestion(event: React.FormEvent) {
     event.preventDefault();
     const { ok, data } = await send(`/api/contests/${contestId}/questions`, {
@@ -114,6 +126,9 @@ export default function SetterPanel({
             자료 저장
           </button>
         </form>
+        <button data-testid="ai-draft" type="button" disabled={busy} onClick={aiDraft}>
+          AI 로 초안 만들기
+        </button>
       </section>
 
       <section>
