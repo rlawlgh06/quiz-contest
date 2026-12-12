@@ -36,11 +36,18 @@ export default function AttemptForm({
 
   // 화면을 벗어난 횟수. 숫자를 보내지 않고 「한 번 벗어났다」만 알린다.
   // 세는 일은 DB 의 qz_leave 가 한다.
+  //
+  // 다른 탭으로 옮기면 visibilitychange, 다른 창이나 다른 프로그램으로 옮기면 blur 가 온다
+  // (공고 2.2절 8번은 「다른 탭이나 창」을 모두 센다). 둘 다 듣되, 돌아오기 전에는
+  // 여러 번 세지 않는다. 그래서 한 번 나간 것이 두 번으로 적히지 않는다.
+  const gone = useRef(false);
   const sending = useRef(false);
   useEffect(() => {
     if (done) return;
-    async function onHide() {
-      if (!document.hidden || sending.current) return;
+
+    async function left() {
+      if (gone.current || sending.current) return;
+      gone.current = true;
       sending.current = true;
       try {
         const r = await fetch(`/api/attempts/${attemptId}/leave`, { method: "POST" });
@@ -50,8 +57,24 @@ export default function AttemptForm({
         sending.current = false;
       }
     }
-    document.addEventListener("visibilitychange", onHide);
-    return () => document.removeEventListener("visibilitychange", onHide);
+
+    const onVisibility = () => {
+      if (document.hidden) void left();
+      else gone.current = false;
+    };
+    const onBlur = () => void left();
+    const onFocus = () => {
+      gone.current = false;
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [attemptId, done]);
 
   // 남은 시간. 보여 주기만 한다.
