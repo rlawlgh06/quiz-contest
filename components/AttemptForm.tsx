@@ -1,0 +1,128 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+export type ShownQuestion = { id: string; body: string; choices: string[] };
+
+/**
+ * 응시 화면(공고 2.2절, 2.6.6항).
+ *
+ * 문항은 전부 한 화면에 둔다. 선택지는 그 문항 요소 안에 둔다.
+ * 남은 시간은 보여 주기만 한다. 지각인지 아닌지는 제출할 때 서버 시각으로 정한다.
+ */
+export default function AttemptForm({
+  attemptId,
+  questions,
+  picks: initialPicks,
+  leaveCount: initialLeaveCount,
+  startedAt,
+  submittedAt,
+  limitSeconds,
+}: {
+  attemptId: string;
+  contestId: string;
+  questions: ShownQuestion[];
+  picks: Record<string, number>;
+  leaveCount: number;
+  startedAt: string;
+  submittedAt: string | null;
+  limitSeconds: number;
+}) {
+  const [picks, setPicks] = useState(initialPicks);
+  const [leaveCount, setLeaveCount] = useState(initialLeaveCount);
+  const [note, setNote] = useState("");
+  const [left, setLeft] = useState<number | null>(null);
+  const done = submittedAt !== null;
+
+  // 화면을 벗어난 횟수. 숫자를 보내지 않고 「한 번 벗어났다」만 알린다.
+  // 세는 일은 DB 의 qz_leave 가 한다.
+  const sending = useRef(false);
+  useEffect(() => {
+    if (done) return;
+    async function onHide() {
+      if (!document.hidden || sending.current) return;
+      sending.current = true;
+      try {
+        const r = await fetch(`/api/attempts/${attemptId}/leave`, { method: "POST" });
+        const d = await r.json().catch(() => ({}));
+        if (typeof d.leaveCount === "number") setLeaveCount(d.leaveCount);
+      } finally {
+        sending.current = false;
+      }
+    }
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [attemptId, done]);
+
+  // 남은 시간. 보여 주기만 한다.
+  useEffect(() => {
+    if (done) return;
+    const end = Date.parse(startedAt) + limitSeconds * 1000;
+    const tick = () => setLeft(Math.max(0, Math.round((end - Date.now()) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [startedAt, limitSeconds, done]);
+
+  async function pick(questionId: string, position: number) {
+    setPicks((p) => ({ ...p, [questionId]: position }));
+    const r = await fetch(`/api/attempts/${attemptId}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ questionId, position }),
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      setNote(`저장하지 못했습니다: ${d.error ?? r.status}`);
+    } else {
+      setNote("");
+    }
+  }
+
+  return (
+    <>
+      <p>
+        {done
+          ? "이미 제출한 응시입니다."
+          : left === null
+            ? "남은 시간을 세는 중입니다."
+            : left > 0
+              ? `남은 시간 ${Math.floor(left / 60)}분 ${left % 60}초`
+              : "제한 시간이 지났습니다. 지금 내면 지각 제출로 기록됩니다."}
+      </p>
+
+      <p>
+        응시 화면을 {leaveCount}번 벗어났습니다. 이 횟수는 출제자에게 보입니다.
+      </p>
+
+      {note ? <p>{note}</p> : null}
+
+      <ol>
+        {questions.map((q) => (
+          <li key={q.id} data-testid="attempt-question">
+            <p>{q.body}</p>
+            <ul>
+              {q.choices.map((text, index) => {
+                const position = index + 1;
+                return (
+                  <li key={position}>
+                    <label data-testid="answer-choice">
+                      <input
+                        type="radio"
+                        name={`q-${q.id}`}
+                        checked={picks[q.id] === position}
+                        disabled={done}
+                        onChange={() => pick(q.id, position)}
+                      />
+                      {text}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}

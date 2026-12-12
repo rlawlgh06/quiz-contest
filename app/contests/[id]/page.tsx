@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import SetterPanel, { type Question } from "@/components/SetterPanel";
+import StartAttempt from "@/components/StartAttempt";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { kstText, phaseOf } from "@/lib/format";
 
@@ -14,7 +15,7 @@ type Row = {
 
 export default async function ContestPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { user } = await currentUser();
+  const { user, profile } = await currentUser();
   const supabase = await supabaseServer();
 
   // 외부인도 보는 화면이다. 자료가 빠진 뷰로 읽는다(공고 2.1절).
@@ -47,6 +48,22 @@ export default async function ContestPage({ params }: { params: Promise<{ id: st
     questions = (rows ?? []) as Question[];
   }
 
+  // 내 응시가 있는지 본다. RLS 때문에 남의 응시는 애초에 보이지 않는다.
+  let myAttempt: { id: string; submitted_at: string | null } | null = null;
+  if (user) {
+    const { data: a } = await supabase
+      .from("qz_attempts")
+      .select("id, submitted_at")
+      .eq("contest_id", id)
+      .eq("player_id", user.id)
+      .maybeSingle();
+    myAttempt = a ?? null;
+  }
+
+  // 응시 시작 단추는 응시자에게, 진행 중일 때만, 아직 응시하지 않았을 때만 보인다.
+  // 출제자는 자기 대회든 남의 대회든 응시할 수 없다(공고 2.1절).
+  const canStart = profile?.role === "player" && phase === "진행 중" && !myAttempt;
+
   return (
     <>
       <h1>{contest.title}</h1>
@@ -68,6 +85,17 @@ export default async function ContestPage({ params }: { params: Promise<{ id: st
 
       {openForEditing ? (
         <SetterPanel contestId={contest.id} initialSource={sourceText} questions={questions} />
+      ) : null}
+
+      {canStart ? <StartAttempt contestId={contest.id} /> : null}
+
+      {myAttempt ? (
+        <p>
+          {/* 이어 푸는 단추에는 start-attempt 를 붙이지 않는다(공고 2.6.6항). */}
+          <Link href={`/contests/${contest.id}/attempt`}>
+            {myAttempt.submitted_at ? "내 응시 보기" : "이어 풀기"}
+          </Link>
+        </p>
       ) : null}
 
       <p>
