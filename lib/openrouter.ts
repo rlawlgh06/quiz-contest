@@ -5,9 +5,16 @@
  * 붙이면 번들에 섞여 브라우저로 내려가고, 공고 3.2절 3번에 걸려 총점이 깎인다.
  */
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-// 잔액 0원으로도 부르는 무료 모델. response_format 을 받는 것으로 골랐다.
-// 돈을 넣었으면 OPENROUTER_MODEL 로 바꾼다(예: google/gemini-2.5-flash-lite).
-const DEFAULT_MODEL = "google/gemma-4-31b-it:free";
+// 잔액 0원으로도 부르는 무료 모델들. 모두 response_format 을 받는 것으로 골랐다.
+// 무료 모델은 다른 사람들과 함께 쓰므로 429(사람이 몰림)가 자주 난다.
+// 그래서 한 개가 아니라 차례대로 넘어갈 목록을 보낸다(오픈라우터의 models 인자).
+// 돈을 넣었으면 OPENROUTER_MODEL 로 하나만 지정한다(예: google/gemini-2.5-flash-lite).
+// 오픈라우터는 models 배열을 3개까지만 받는다.
+const FREE_MODELS = [
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "meta/muse-ember-1.1:free",
+];
 const TIMEOUT_MS = 30_000;
 
 export type AiDraft = {
@@ -51,7 +58,9 @@ export async function draftQuestions(sourceText: string): Promise<AiDraft[]> {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL || DEFAULT_MODEL,
+        model: process.env.OPENROUTER_MODEL || FREE_MODELS[0],
+        // 앞의 모델이 막히면 다음 것으로 넘어간다.
+        ...(process.env.OPENROUTER_MODEL ? {} : { models: FREE_MODELS }),
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: PROMPT },
