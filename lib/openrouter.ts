@@ -5,7 +5,9 @@
  * 붙이면 번들에 섞여 브라우저로 내려가고, 공고 3.2절 3번에 걸려 총점이 깎인다.
  */
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_MODEL = "google/gemini-2.5-flash-lite";
+// 잔액 0원으로도 부르는 무료 모델. response_format 을 받는 것으로 골랐다.
+// 돈을 넣었으면 OPENROUTER_MODEL 로 바꾼다(예: google/gemini-2.5-flash-lite).
+const DEFAULT_MODEL = "google/gemma-4-31b-it:free";
 const TIMEOUT_MS = 30_000;
 
 export type AiDraft = {
