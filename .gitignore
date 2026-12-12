@@ -1,0 +1,23 @@
+# 의존성
+node_modules/
+
+# Next.js
+.next/
+out/
+build/
+next-env.d.ts
+
+# 환경 변수와 비밀값
+.env
+.env*.local
+secrets/
+
+# 로그와 캐시
+*.log
+npm-debug.log*
+.turbo/
+.vercel/
+
+# OS
+Thumbs.db
+desktop.ini
