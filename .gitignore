@@ -21,3 +21,6 @@ npm-debug.log*
 # OS
 Thumbs.db
 desktop.ini
+
+# Claude Code 로컬 설정(토큰이 들어갈 수 있음)
+.claude/settings.local.json
