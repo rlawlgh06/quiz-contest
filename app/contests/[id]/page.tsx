@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import SetterPanel, { type Question } from "@/components/SetterPanel";
 import StartAttempt from "@/components/StartAttempt";
+import AttemptList, { type AttemptRow } from "@/components/AttemptList";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { kstText, phaseOf } from "@/lib/format";
 
@@ -48,6 +49,17 @@ export default async function ContestPage({ params }: { params: Promise<{ id: st
     questions = (rows ?? []) as Question[];
   }
 
+  // 출제자는 자기 대회의 응시 목록을 본다. 뷰 안에서 setter_id 를 보므로 남의 대회는 안 나온다.
+  let attemptRows: AttemptRow[] = [];
+  if (mine) {
+    const { data: rows } = await supabase
+      .from("qz_attempt_list")
+      .select("id, display_name, leave_count, submitted_at, is_late, score")
+      .eq("contest_id", id)
+      .order("started_at", { ascending: true });
+    attemptRows = (rows ?? []) as AttemptRow[];
+  }
+
   // 내 응시가 있는지 본다. RLS 때문에 남의 응시는 애초에 보이지 않는다.
   let myAttempt: { id: string; submitted_at: string | null } | null = null;
   if (user) {
@@ -86,6 +98,8 @@ export default async function ContestPage({ params }: { params: Promise<{ id: st
       {openForEditing ? (
         <SetterPanel contestId={contest.id} initialSource={sourceText} questions={questions} />
       ) : null}
+
+      {mine ? <AttemptList rows={attemptRows} /> : null}
 
       {canStart ? <StartAttempt contestId={contest.id} /> : null}
 
