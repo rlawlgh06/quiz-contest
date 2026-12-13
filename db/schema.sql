@@ -96,6 +96,12 @@ create table qz_responses (
 --   · evidence_source 를 채워야 함
 --   · 선택지 중복은 위 check 제약이 봄
 -- qz_check_approval() returns trigger
+--   트리거: create trigger qz_questions_approval
+--             before insert or update on qz_questions
+--             for each row execute function qz_check_approval();
+--   INSERT 에도 걸려 있고, 승인 상태인 동안의 모든 변경을 다시 검사한다(009).
+--   UPDATE 에만 걸려 있었을 때는 approved=true 로 바로 INSERT 하거나
+--   승인된 뒤 근거를 고치는 두 길로 4조건을 피할 수 있었다.
 
 -- 응시 화면을 벗어난 횟수를 1 올린다. 본인 응시이고 아직 제출 전일 때만.
 -- qz_leave(p_attempt uuid) returns void            security definer
@@ -180,6 +186,16 @@ grant select on qz_questions_public to authenticated;
 grant select on qz_answers_public   to authenticated;
 grant select on qz_attempt_list     to authenticated;
 
+-- qz_attempts 의 INSERT 는 열 단위로만 열어 둔다(008).
+-- 표 단위로 열면 score·submitted_at·is_late·leave_count·started_at 을 직접 넣어
+-- 풀지 않고 만점을 기록하거나 제한 시간을 피할 수 있다.
+-- 운영 DB 에서 확인한 값:
+--   pg_class.relacl  authenticated=rwdDxtm/postgres   (a = INSERT 없음)
+--   열 권한(INSERT)  contest_id, player_id, question_order, choice_order 넷뿐
+revoke insert on qz_attempts from authenticated;
+grant  insert (contest_id, player_id, question_order, choice_order)
+  on qz_attempts to authenticated;
+
 -- 내보낸 권한 (aclexplode 로 읽은 현재 값)
 --   표 5개      authenticated 만 (anon 은 표에 아무 권한도 없음) — 그 위에 RLS 가 걸린다
 --   qz_contests_public   anon:SELECT, authenticated:SELECT
@@ -236,6 +252,7 @@ create policy qz_questions_delete on qz_questions for delete to authenticated
 
 -- qz_attempts — 본인 응시와, 출제자가 보는 자기 대회의 응시.
 -- UPDATE·DELETE 정책이 없다. 점수·이탈 횟수·제출 시각은 qz_submit, qz_leave 로만 바뀐다.
+-- INSERT 는 열 단위 권한으로 네 열만 열려 있다(아래 「5. 권한」 참고).
 create policy qz_attempts_select on qz_attempts for select to authenticated
   using (
     player_id = auth.uid()
@@ -247,17 +264,31 @@ create policy qz_attempts_insert on qz_attempts for insert to authenticated
     and (select count(*) from qz_startable_questions(contest_id)) between 5 and 20
     and coalesce(array_length(question_order, 1), 0)
         = (select count(*) from qz_startable_questions(contest_id))
+    -- 점수·시각 위조를 막는다(008). 열 권한과 두 겹이다.
+    and submitted_at is null
+    and score       is null
+    and is_late     = false
+    and leave_count = 0
+    and started_at between now() - interval '5 seconds' and now() + interval '5 seconds'
   );
 
 -- qz_responses — 본인 응시의 답안만. 넣기·고치기는 제출 전에만.
 -- DELETE 정책이 없다.
 create policy qz_responses_select on qz_responses for select to authenticated
   using (exists (select 1 from qz_attempts a where a.id = attempt_id and a.player_id = auth.uid()));
+-- question_id 가 그 응시의 question_order 에 든 문항이어야 한다(010).
+-- 없으면 다른 대회 문항의 답이 점수에 들어간다.
 create policy qz_responses_insert on qz_responses for insert to authenticated
   with check (exists (select 1 from qz_attempts a
-                      where a.id = attempt_id and a.player_id = auth.uid() and a.submitted_at is null));
+                      where a.id = attempt_id and a.player_id = auth.uid()
+                        and a.submitted_at is null
+                        and question_id = any(a.question_order)));
 create policy qz_responses_update on qz_responses for update to authenticated
   using      (exists (select 1 from qz_attempts a
-                      where a.id = attempt_id and a.player_id = auth.uid() and a.submitted_at is null))
+                      where a.id = attempt_id and a.player_id = auth.uid()
+                        and a.submitted_at is null
+                        and question_id = any(a.question_order)))
   with check (exists (select 1 from qz_attempts a
-                      where a.id = attempt_id and a.player_id = auth.uid() and a.submitted_at is null));
+                      where a.id = attempt_id and a.player_id = auth.uid()
+                        and a.submitted_at is null
+                        and question_id = any(a.question_order)));
